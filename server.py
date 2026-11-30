@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""PaiVoice realtime core (extended for SiliconFlow / OpenAI-compatible ASR & WS query token).
+"""PaiVoice realtime core (extended for SiliconFlow / OpenAI-compatible ASR,
+sentence-level streaming TTS, and WS query token).
 
 Based on tianyupaipai-cmd/pai-voice (PolyForm Noncommercial 1.0.0).
 """
@@ -11,6 +12,7 @@ import base64
 import io
 import json
 import os
+import re
 import sys
 import time
 import uuid
@@ -62,6 +64,7 @@ TTS_KEY = os.getenv("PAIVOICE_TTS_API_KEY") or os.getenv("ELEVENLABS_API_KEY", "
 ELEVEN_VOICE = os.getenv("PAIVOICE_ELEVEN_VOICE_ID", "").strip()
 ELEVEN_MODEL = os.getenv("PAIVOICE_ELEVEN_MODEL", "eleven_flash_v2_5").strip()
 ELEVEN_BASE_URL = os.getenv("PAIVOICE_ELEVEN_BASE_URL", "https://api.elevenlabs.io").rstrip("/")
+TTS_SPLIT = os.getenv("PAIVOICE_TTS_SPLIT", "true").strip().lower() not in ("0", "false", "no")
 
 ADAPTER_URL = os.getenv("PAIVOICE_ADAPTER_URL", "").strip()
 ADAPTER_TOKEN = os.getenv("PAIVOICE_ADAPTER_TOKEN", "").strip()
@@ -90,6 +93,39 @@ def wav(pcm: bytes) -> bytes:
         out.setframerate(SAMPLE_RATE)
         out.writeframes(pcm)
     return buffer.getvalue()
+
+
+def split_sentences(text: str) -> list[str]:
+    """Split reply into natural chunks so the first sentence starts playing quickly."""
+    clean = text.strip()
+    if not clean or not TTS_SPLIT or len(clean) <= 18:
+        return [clean] if clean else []
+
+    raw_parts = [p.strip() for p in re.split(r"(?<=[。！？!?…\n])\s*", clean) if p.strip()]
+    if len(raw_parts) <= 1:
+        raw_parts = [p.strip() for p in re.split(r"(?<=[，,；;])\s*", clean) if p.strip()]
+
+    chunks: list[str] = []
+    buf = ""
+    for part in raw_parts:
+        if not chunks:
+            # First chunk: emit as soon as it's reasonably speakable (>= 6 chars)
+            buf = (buf + part) if not buf else (buf + part)
+            if len(buf) >= 6:
+                chunks.append(buf)
+                buf = ""
+        else:
+            if buf and len(buf) + len(part) > 45:
+                chunks.append(buf)
+                buf = part
+            else:
+                buf = buf + part
+    if buf:
+        if chunks and len(buf) < 5:
+            chunks[-1] += buf
+        else:
+            chunks.append(buf)
+    return chunks or [clean]
 
 
 def resolve_asr_endpoint() -> tuple[str, str]:
@@ -190,7 +226,7 @@ async def notify_adapter(http: aiohttp.ClientSession, event: dict) -> None:
             ADAPTER_URL.rstrip("/") + "/event",
             json=event,
             headers=headers,
-            timeout=aiohttp.ClientTimeout(total=10),
+            timeout=aiohttp.ClientTimeout(total=15),
         ) as response:
             await response.read()
     except Exception:
@@ -300,13 +336,24 @@ async def answer_turn(ws, call: Call, http: aiohttp.ClientSession, pcm: bytes, s
             call.generation += 1
             generation = call.generation
             await send(call.ws, {"type": "reply_text", "generation_id": generation, "turn_id": turn_id, "text": reply})
-            audio = await synthesize(http, reply)
-            if audio and call.interrupts == heard:
-                await send(
-                    call.ws,
-                    {"type": "audio", "generation_id": generation, "data": base64.b64encode(audio).decode("ascii")},
-                )
-                await send(call.ws, {"type": "audio_sentence_end", "generation_id": generation})
+            sentences = split_sentences(reply)
+            # Pipelined synthesis: launch next sentence while sending current one
+            tasks = [asyncio.create_task(synthesize(http, s)) for s in sentences]
+            try:
+                for task in tasks:
+                    if call.interrupts != heard or call.ended:
+                        break
+                    audio = await task
+                    if audio and call.interrupts == heard and not call.ended:
+                        await send(
+                            call.ws,
+                            {"type": "audio", "generation_id": generation, "data": base64.b64encode(audio).decode("ascii")},
+                        )
+                        await send(call.ws, {"type": "audio_sentence_end", "generation_id": generation})
+            finally:
+                for task in tasks:
+                    if not task.done():
+                        task.cancel()
             await send(call.ws, {"type": "generation_end", "generation_id": generation})
     except Exception as error:
         await send(call.ws, {"type": "error", "error": str(error)})
