@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Voice Call</title>
+  <style>
+    :root {
+      --bg-top: #11131a;
+      --bg-bottom: #090a0f;
+      --surface: rgba(255, 255, 255, 0.06);
+      --border: rgba(255, 255, 255, 0.12);
+      --text: #f3f4f6;
+      --muted: rgba(243, 244, 246, 0.58);
+      --accent: #7aa2ff;
+      --green: #34d399;
+      --red: #f87171;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0; height: 100%; overflow: hidden;
+      background: linear-gradient(180deg, var(--bg-top), var(--bg-bottom));
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+    }
+    .app {
+      height: 100dvh; display: flex; flex-direction: column;
+      padding: calc(env(safe-area-inset-top) + 14px) 20px calc(env(safe-area-inset-bottom) + 22px);
+      max-width: 520px; margin: 0 auto;
+    }
+    .top {
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .pill {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 7px 14px; border-radius: 999px;
+      background: var(--surface); border: 1px solid var(--border);
+      font-size: 13px; color: var(--muted);
+    }
+    .dot {
+      width: 8px; height: 8px; border-radius: 50%; background: #6b7280;
+      transition: background 0.25s;
+    }
+    .dot.live { background: var(--green); box-shadow: 0 0 10px var(--green); }
+    .dot.think { background: #fbbf24; }
+    .dot.speak { background: var(--accent); box-shadow: 0 0 10px var(--accent); }
+    .dot.err { background: var(--red); }
+    .icon-btn {
+      width: 38px; height: 38px; border-radius: 50%;
+      border: 1px solid var(--border); background: var(--surface);
+      color: var(--text); font-size: 16px; cursor: pointer;
+    }
+    .center {
+      flex: 1; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 18px; min-height: 0;
+    }
+    .orb-wrap {
+      position: relative; width: 170px; height: 170px;
+      display: flex; align-items: center; justify-content: center;
+    }
+    .orb-ring {
+      position: absolute; inset: 0; border-radius: 50%;
+      background: radial-gradient(circle, rgba(122,162,255,0.34) 0%, rgba(122,162,255,0) 70%);
+      transform: scale(1); transition: transform 0.08s linear;
+    }
+    .orb {
+      position: relative; width: 112px; height: 112px; border-radius: 50%;
+      background: radial-gradient(circle at 32% 30%, #a5c0ff, #4c6ef5 60%, #24336b);
+      box-shadow: 0 14px 40px rgba(76, 110, 245, 0.35);
+      display: flex; align-items: center; justify-content: center;
+      font-size: 18px; font-weight: 600; letter-spacing: 1px;
+    }
+    .timer { font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .error-banner {
+      display: none; width: 100%; padding: 10px 14px; border-radius: 12px;
+      background: rgba(248, 113, 113, 0.14); border: 1px solid rgba(248, 113, 113, 0.35);
+      color: #fecaca; font-size: 13px; text-align: center;
+    }
+    .log {
+      width: 100%; flex: 0 1 180px; overflow-y: auto;
+      padding: 12px 14px; border-radius: 16px;
+      background: var(--surface); border: 1px solid var(--border);
+      display: flex; flex-direction: column; gap: 10px;
+      font-size: 14px; line-height: 1.5;
+    }
+    .msg { max-width: 88%; padding: 8px 12px; border-radius: 12px; }
+    .msg.me { align-self: flex-end; background: rgba(122, 162, 255, 0.18); }
+    .msg.him { align-self: flex-start; background: rgba(255, 255, 255, 0.08); }
+    .text-bar {
+      display: none; gap: 8px; margin-bottom: 14px;
+    }
+    .text-bar.show { display: flex; }
+    .text-bar input {
+      flex: 1; padding: 11px 14px; border-radius: 12px;
+      border: 1px solid var(--border); background: var(--surface);
+      color: var(--text); font-size: 15px; outline: none;
+    }
+    .text-bar button {
+      padding: 0 16px; border-radius: 12px; border: none;
+      background: var(--accent); color: #090a0f; font-weight: 600; font-size: 14px;
+    }
+    .controls {
+      display: flex; align-items: center; justify-content: center; gap: 26px; padding-top: 8px;
+    }
+    .ctrl {
+      width: 56px; height: 56px; border-radius: 50%;
+      border: 1px solid var(--border); background: var(--surface);
+      color: var(--text); font-size: 14px; cursor: pointer;
+    }
+    .ctrl.active { background: rgba(255, 255, 255, 0.2); }
+    .call-btn {
+      width: 74px; height: 74px; border-radius: 50%; border: none;
+      background: var(--green); color: #062117; font-size: 16px; font-weight: 700;
+      box-shadow: 0 10px 28px rgba(52, 211, 153, 0.35); cursor: pointer;
+    }
+    .call-btn.hangup {
+      background: var(--red); color: #2b0707;
+      box-shadow: 0 10px 28px rgba(248, 113, 113, 0.35);
+    }
+    .modal {
+      position: fixed; inset: 0; background: rgba(0, 0, 0, 0.65);
+      display: none; align-items: center; justify-content: center; padding: 20px;
+    }
+    .modal.show { display: flex; }
+    .card {
+      width: 100%; max-width: 380px; padding: 20px; border-radius: 18px;
+      background: #171a24; border: 1px solid var(--border);
+      display: flex; flex-direction: column; gap: 12px;
+    }
+    .card h3 { margin: 0 0 4px; font-size: 16px; }
+    .card label { font-size: 12px; color: var(--muted); }
+    .card input {
+      width: 100%; padding: 10px 12px; border-radius: 10px;
+      border: 1px solid var(--border); background: rgba(255,255,255,0.05);
+      color: var(--text); font-size: 14px;
+    }
+    .card .row { display: flex; justify-content: flex-end; gap: 10px; margin-top: 6px; }
+    .card button {
+      padding: 9px 16px; border-radius: 10px; border: 1px solid var(--border);
+      background: var(--surface); color: var(--text); font-size: 14px;
+    }
+    .card button.primary { background: var(--accent); color: #090a0f; border: none; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="top">
+      <div class="pill"><span id="dot" class="dot"></span><span id="statusText">未接通</span></div>
+      <button id="settingsBtn" class="icon-btn" title="设置">⚙</button>
+    </div>
+
+    <div class="center">
+      <div class="orb-wrap">
+        <div id="orbRing" class="orb-ring"></div>
+        <div id="orbLabel" class="orb">通话</div>
+      </div>
+      <div id="timer" class="timer">00:00</div>
+      <div id="errBox" class="error-banner"></div>
+      <div id="log" class="log"></div>
+    </div>
+
+    <div id="textBar" class="text-bar">
+      <input id="textInput" type="text" placeholder="不方便开口时，可以直接打字发过去…" />
+      <button id="sendTextBtn">发送</button>
+    </div>
+
+    <div class="controls">
+      <button id="muteBtn" class="ctrl" disabled>静音</button>
+      <button id="callBtn" class="call-btn">拨打</button>
+      <button id="kbBtn" class="ctrl" disabled>打字</button>
+    </div>
+  </div>
+
+  <div id="modal" class="modal">
+    <div class="card">
+      <h3>通话设置</h3>
+      <div>
+        <label>对方称呼</label>
+        <input id="nameInput" type="text" placeholder="例如：哥哥" />
+      </div>
+      <div>
+        <label>访问口令（对应服务器 .env 里的 PAIVOICE_TOKEN）</label>
+        <input id="tokenInput" type="password" placeholder="留空表示未设口令" />
+      </div>
+      <div class="row">
+        <button id="cancelModal">取消</button>
+        <button id="saveModal" class="primary">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import { VoiceCall } from './voice-call.js';
+
+    const $ = (id) => document.getElementById(id);
+    const dot = $('dot');
+    const statusText = $('statusText');
+    const orbRing = $('orbRing');
+    const orbLabel = $('orbLabel');
+    const timerEl = $('timer');
+    const errBox = $('errBox');
+    const logEl = $('log');
+    const callBtn = $('callBtn');
+    const muteBtn = $('muteBtn');
+    const kbBtn = $('kbBtn');
+    const textBar = $('textBar');
+    const textInput = $('textInput');
+    const sendTextBtn = $('sendTextBtn');
+    const modal = $('modal');
+    const nameInput = $('nameInput');
+    const tokenInput = $('tokenInput');
+
+    let call = null;
+    let startedAt = 0;
+    let timerHandle = null;
+
+    function loadPrefs() {
+      const name = localStorage.getItem('pv_name') || '通话';
+      orbLabel.textContent = name;
+      nameInput.value = name;
+      tokenInput.value = localStorage.getItem('pv_token') || '';
+    }
+    loadPrefs();
+
+    function showErr(msg) {
+      if (!msg) { errBox.style.display = 'none'; return; }
+      errBox.textContent = msg;
+      errBox.style.display = 'block';
+    }
+
+    function appendMsg(role, text) {
+      if (!text) return;
+      const div = document.createElement('div');
+      div.className = 'msg ' + role;
+      div.textContent = text;
+      logEl.appendChild(div);
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+
+    function setVisualMode(mode) {
+      const map = {
+        idle: ['未接通', ''],
+        listening: ['正在听你说', 'live'],
+        thinking: ['正在想…', 'think'],
+        speaking: ['正在说话', 'speak'],
+        reconnecting: ['信号波动，重连中…', 'think'],
+      };
+      const [label, cls] = map[mode] || [mode, ''];
+      statusText.textContent = label;
+      dot.className = 'dot ' + cls;
+    }
+
+    function startTimer() {
+      startedAt = Date.now();
+      clearInterval(timerHandle);
+      timerHandle = setInterval(() => {
+        const s = Math.floor((Date.now() - startedAt) / 1000);
+        const mm = String(Math.floor(s / 60)).padStart(2, '0');
+        const ss = String(s % 60).padStart(2, '0');
+        timerEl.textContent = `${mm}:${ss}`;
+      }, 1000);
+    }
+
+    function stopTimer() {
+      clearInterval(timerHandle);
+      timerHandle = null;
+    }
+
+    function resetUI() {
+      stopTimer();
+      callBtn.textContent = '拨打';
+      callBtn.classList.remove('hangup');
+      muteBtn.disabled = true;
+      muteBtn.classList.remove('active');
+      muteBtn.textContent = '静音';
+      kbBtn.disabled = true;
+      textBar.classList.remove('show');
+      orbRing.style.transform = 'scale(1)';
+      setVisualMode('idle');
+    }
+
+    function buildWsUrl() {
+      const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const token = (localStorage.getItem('pv_token') || '').trim();
+      const qs = token ? `?token=${encodeURIComponent(token)}` : '';
+      return `${proto}//${location.host}/ws${qs}`;
+    }
+
+    callBtn.addEventListener('click', async () => {
+      if (call) {
+        call.hangup();
+        call = null;
+        resetUI();
+        return;
+      }
+      showErr('');
+      callBtn.disabled = true;
+      statusText.textContent = '正在接通…';
+      const inst = new VoiceCall({
+        url: buildWsUrl(),
+        video: false,
+        on: {
+          state: (m) => setVisualMode(m),
+          transcript: (msg) => appendMsg('me', msg.text),
+          reply: (msg) => appendMsg('him', msg.text),
+          level: (v) => {
+            if (inst.mode === 'listening') {
+              orbRing.style.transform = `scale(${1 + Math.min(v * 6, 0.55)})`;
+            }
+          },
+          himLevel: (v) => {
+            orbRing.style.transform = `scale(${1 + Math.min(v * 3.5, 0.65)})`;
+          },
+          error: (e) => {
+            showErr(String(e || '通话出现异常'));
+            dot.className = 'dot err';
+          },
+          closed: () => {
+            call = null;
+            resetUI();
+          },
+        },
+      });
+      try {
+        await inst.start();
+        call = inst;
+        callBtn.textContent = '挂断';
+        callBtn.classList.add('hangup');
+        muteBtn.disabled = false;
+        kbBtn.disabled = false;
+        startTimer();
+      } catch (e) {
+        showErr(e?.message || '麦克风权限未开启或连不上服务器');
+        resetUI();
+      } finally {
+        callBtn.disabled = false;
+      }
+    });
+
+    muteBtn.addEventListener('click', async () => {
+      if (!call) return;
+      const next = !call.muted;
+      await call.setMuted(next);
+      muteBtn.classList.toggle('active', next);
+      muteBtn.textContent = next ? '已静音' : '静音';
+    });
+
+    kbBtn.addEventListener('click', () => {
+      textBar.classList.toggle('show');
+      if (textBar.classList.contains('show')) textInput.focus();
+    });
+
+    function submitText() {
+      if (!call) return;
+      const t = textInput.value.trim();
+      if (!t) return;
+      textInput.value = '';
+      call.sendText(t);
+    }
+    sendTextBtn.addEventListener('click', submitText);
+    textInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') submitText(); });
+
+    $('settingsBtn').addEventListener('click', () => modal.classList.add('show'));
+    $('cancelModal').addEventListener('click', () => modal.classList.remove('show'));
+    $('saveModal').addEventListener('click', () => {
+      localStorage.setItem('pv_name', nameInput.value.trim() || '通话');
+      localStorage.setItem('pv_token', tokenInput.value.trim());
+      loadPrefs();
+      modal.classList.remove('show');
+    });
+  </script>
+</body>
+</html>
